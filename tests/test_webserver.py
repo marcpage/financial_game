@@ -206,6 +206,63 @@ def test_add_account():
         assert len(accounts) == 3
 
 
+def test_session_cookie_security_attributes():
+    with tempfile.TemporaryDirectory() as workspace:
+        db = financial_game.model.Database("sqlite:///" + workspace + "test.sqlite3")
+        financial_game.model.User.create("john.appleseed@apple.com", "Setec astronomy", "John")
+
+        # Deployed mode: Secure flag is set even without HTTPS proxy scheme.
+        deployed_args = types.SimpleNamespace(secret="gobble de gook", debug=False)
+        deployed_app = financial_game.webserver.create_app(deployed_args)
+        deployed_client = deployed_app.test_client()
+        response = deployed_client.post(
+            "/login",
+            data={"email": "john.appleseed@apple.com", "password": "Setec astronomy"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 302
+        set_cookie = response.headers.get("Set-Cookie", "")
+        assert f"{financial_game.webserver.COOKIE}=" in set_cookie
+        assert "HttpOnly" in set_cookie
+        assert "SameSite=Lax" in set_cookie
+        assert f"Max-Age={financial_game.webserver.COOKIE_MAX_AGE}" in set_cookie
+        assert "Expires=" in set_cookie
+        assert "Path=/" in set_cookie
+        assert "Domain=" not in set_cookie
+        assert "Secure" in set_cookie
+
+        logout_response = deployed_client.get("/logout", follow_redirects=False)
+        logout_cookie = logout_response.headers.get("Set-Cookie", "")
+        assert "HttpOnly" in logout_cookie
+        assert "SameSite=Lax" in logout_cookie
+        assert "Max-Age=0" in logout_cookie
+        assert "Secure" in logout_cookie
+
+        # Debug mode over HTTP: Secure is omitted for local HTTP development.
+        debug_args = types.SimpleNamespace(secret="gobble de gook", debug=True)
+        debug_app = financial_game.webserver.create_app(debug_args)
+        debug_client = debug_app.test_client()
+        http_response = debug_client.post(
+            "/login",
+            data={"email": "john.appleseed@apple.com", "password": "Setec astronomy"},
+            follow_redirects=False,
+        )
+        http_cookie = http_response.headers.get("Set-Cookie", "")
+        assert "HttpOnly" in http_cookie
+        assert "SameSite=Lax" in http_cookie
+        assert "Secure" not in http_cookie
+
+        # HTTPS request: Secure is always set, even in debug mode.
+        https_response = debug_client.post(
+            "/login",
+            data={"email": "john.appleseed@apple.com", "password": "Setec astronomy"},
+            base_url="https://localhost",
+            follow_redirects=False,
+        )
+        https_cookie = https_response.headers.get("Set-Cookie", "")
+        assert "Secure" in https_cookie
+
+
 if __name__ == "__main__":
     test_add_account_no_login()
     test_add_account()
@@ -215,3 +272,4 @@ if __name__ == "__main__":
     test_bad_session_password()
     test_404()
     test_logout()
+    test_session_cookie_security_attributes()
