@@ -4,6 +4,8 @@
 """
 
 
+import datetime
+
 import flask
 
 import financial_game.template
@@ -14,6 +16,19 @@ import financial_game.sessionkey
 
 
 COOKIE = "user-id"  # name of the cookie that contains the session key
+COOKIE_MAX_AGE = (
+    2 * 60 * 60
+)  # 2 hours (matches sessionkey current + previous hour window)
+
+
+def _cookie_security_options(app, args):
+    """Returns security attributes for the session key cookie."""
+    return {
+        "httponly": True,
+        "samesite": "Lax",
+        "secure": flask.request.is_secure
+        or (not getattr(args, "debug", False) and not app.testing),
+    }
 
 
 def get_user(request, args):
@@ -72,7 +87,13 @@ def create_app(args):
     @app.route("/logout")
     def logout():
         response = flask.make_response(flask.redirect(flask.url_for("home")))
-        response.set_cookie(COOKIE, "", expires=0)
+        response.set_cookie(
+            COOKIE,
+            "",
+            expires=0,
+            max_age=0,
+            **_cookie_security_options(app, args),
+        )
         return response
 
     @app.route("/add_account", methods=["POST"])
@@ -117,7 +138,16 @@ def create_app(args):
             session_key = financial_game.sessionkey.create(
                 user, flask.request.headers, args.secret
             )
-            response.set_cookie(COOKIE, session_key)
+            expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
+                seconds=COOKIE_MAX_AGE
+            )
+            response.set_cookie(
+                COOKIE,
+                session_key,
+                max_age=COOKIE_MAX_AGE,
+                expires=expires,
+                **_cookie_security_options(app, args),
+            )
 
         else:
             response = flask.make_response(
